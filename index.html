@@ -65,7 +65,7 @@ main.page{overflow-y:auto;padding:4px 16px 20px;gap:14px}
 #till button{font-size:21px;min-width:130px;min-height:54px}
 button:disabled{background:#d8c48a;color:#6b5a33;cursor:default}
 
-nav{display:grid;grid-template-columns:repeat(3,1fr);background:var(--ink);color:#fff}
+nav{display:grid;grid-template-columns:repeat(4,1fr);background:var(--ink);color:#fff}
 nav button{background:none;border-radius:0;min-height:58px;padding:5px 2px;font-size:15px;line-height:1.2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
 nav [aria-current=page]{color:var(--sun);box-shadow:inset 0 4px var(--sun)}
 
@@ -125,13 +125,30 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:700;cursor:p
 details p{padding-bottom:10px}
 .verdict{display:flex;gap:10px;align-items:center;font-weight:700}
 .verdict svg{color:var(--ok);width:32px;height:32px}.verdict.no svg{color:var(--red)}
+/* Food facts: blue instead of yellow, so it never looks like the till */
+body.facts{--sun:#a9dcf5;--soft:#dff1fa;--red:#0b5a8a}
+#note{background:var(--paper);border-radius:14px;padding:10px 14px}
+body:not(.facts) #note,.facts #belt,.facts #till,.facts #practise{display:none}
+.facts .ways{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fact{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:2px dashed #cfdde4}
+.fact:last-child{border:0}
+.fact b{flex:1;line-height:1.15}.fact b small{display:block;font-size:15px;font-weight:500}
+.fact .v{font-weight:800;font-size:20px;white-space:nowrap}
+.lv{min-width:84px;text-align:center;border-radius:10px;padding:4px 8px;font-weight:800;line-height:1.2;white-space:nowrap}
+.lv.low{background:#16733a;color:#fff}.lv.medium{background:#ffb52e;color:#2a1608}.lv.high{background:#c4190f;color:#fff}
+.unk{color:#5a4a3c;font-weight:700;border:2px dashed #a3948a;border-radius:10px;padding:2px 8px;white-space:nowrap}
+.head h2{overflow-wrap:anywhere}
+.sel{user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
+.wait{height:12px;border-radius:9px;background:var(--soft);overflow:hidden}.wait i{display:block;width:35%;height:100%;background:var(--red);animation:slide 1s ease-in-out infinite alternate}
+@keyframes slide{to{transform:translateX(186%)}}
+.facts a{color:#0b4fd0}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 @media(max-height:560px){#belt{height:66px}#win{min-height:150px}main{gap:6px}}
 </style>
 </head>
 <body>
 <div id="app">
-<header><h1>Barcode shop</h1><button id="mute" aria-label="Sound"></button></header>
+<header><h1 id="title">Barcode shop</h1><button id="mute" aria-label="Sound"></button></header>
 
 <main id="scan">
   <div id="win">
@@ -148,6 +165,7 @@ details p{padding-bottom:10px}
     <button id="type">Type it</button>
     <button id="practise">Practice cards</button>
   </div>
+  <p id="note">See the sugar, salt and fat in real food. Nothing here goes in the basket.</p>
   <div id="belt"></div>
   <div id="till"><div>Pretend total<br><span class="sum" id="sum"></span></div><button class="go" id="pay">Pay</button></div>
 </main>
@@ -158,6 +176,7 @@ details p{padding-bottom:10px}
   <button data-v="scan"><svg class="i" viewBox="0 0 24 24"><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4M8 9v6M12 9v6M16 9v6"/></svg>Scan</button>
   <button data-v="basket"><svg class="i" viewBox="0 0 24 24"><path d="M3 10h18l-2 10H5zM8 10l3-6M16 10l-3-6"/></svg><span id="count">Basket</span></button>
   <button data-v="how"><svg class="i" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5M8 8v5M10.5 8v5M13 8v5"/></svg>How it works</button>
+  <button data-v="facts"><svg class="i" viewBox="0 0 24 24"><path d="M12 7c-2-2-8-2-8 5 0 5 3 9 5.5 9 1 0 1.5-.5 2.5-.5s1.5.5 2.5.5c2.5 0 5.5-4 5.5-9 0-7-6-7-8-5zM12 7c0-2 1-4 3-4"/></svg>Food facts</button>
 </nav>
 </div>
 <dialog id="dlg"><div id="sheet"></div></dialog>
@@ -319,6 +338,93 @@ details p{padding-bottom:10px}
 
 </script>
 <script>
+/* Food facts: builds the Open Food Facts address, reads the reply and grades it. No page code, no network calls.
+   Browser: window.Facts. Node: require('./facts.js').
+   Cut-offs: "Guide to creating a front of pack (FoP) nutrition label for pre-packed products sold through retail outlets",
+   UK Department of Health and Food Standards Agency (2016), Table 2 (food, per 100 g) and Table 3 (drinks, per 100 ml):
+   https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/566251/FoP_Nutrition_labelling_UK_guidance.pdf
+   Low is up to and including the first number, high is above the second. The guide's extra "per portion" red rule
+   is not applied, because portion sizes in the data are too patchy. */
+(function (root) {
+  const CUTS = {
+    food: { sugar: [5, 22.5], fat: [1.5, 5], salt: [0.3, 1.5] },
+    drink: { sugar: [2.5, 11.25], fat: [0.75, 2.5], salt: [0.3, 0.75] }
+  };
+  const SOURCE = 'https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/566251/FoP_Nutrition_labelling_UK_guidance.pdf';
+  const FIELDS = 'code,product_name,product_name_en,brands,quantity,product_quantity_unit,nutrition_data_per,categories_tags,nutriments,nutriscore_grade,nova_group,additives_tags,ingredients_text';
+  // Codes are kept as 13 digits (12-digit ones with a leading 0) or 8, which is how Open Food Facts files them too.
+  const url = code => `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`;
+  // Numbers a shop makes up for itself; another shop can use the same one for something else.
+  const shopOwn = code => /^(2\d{12}|0[24]\d{11})$/.test(code);
+
+  // A missing value is null, never 0.
+  const num = v => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && isFinite(v) ? Number(v) : null;
+  const round = v => v === null ? null : Math.round(v * 100) / 100;
+  const text = v => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
+
+  function numbers(n) {
+    n = n && typeof n === 'object' ? n : {};
+    const grams = k => { const v = num(n[k + '_100g']); return v !== null && v >= 0 && v <= 100 ? v : null; };
+    let sugar = grams('sugars'), fat = grams('saturated-fat'), salt = grams('salt');
+    const sodium = grams('sodium'), carbs = grams('carbohydrates'), allFat = grams('fat');
+    if (salt === null && num(n.salt_100g) === null && sodium !== null && sodium <= 40) salt = sodium * 2.5;
+    // A part can't be bigger than its whole; allow for rounding on the label.
+    if (sugar !== null && carbs !== null && sugar > carbs + 1) sugar = null;
+    if (fat !== null && allFat !== null && fat > allFat + 0.5) fat = null;
+    if ((sugar || 0) + (fat || 0) + (salt || 0) > 102) sugar = fat = salt = null;
+    let kj = num(n['energy-kj_100g']);
+    if (kj === null) kj = num(n.energy_100g);
+    if (kj === null) { const c = num(n['energy-kcal_100g']); if (c !== null) kj = c * 4.184; }
+    if (kj !== null && (kj < 0 || kj > 3800)) kj = null; // pure fat is about 3,700
+    // Sugar gives 17 kJ a gram and fat 37. Far less than that means calories were typed in as kilojoules.
+    if (kj !== null && kj < 0.7 * ((sugar || 0) * 17 + (allFat !== null ? allFat : fat || 0) * 37) - 20) kj = null;
+    return { sugar: round(sugar), fat: round(fat), salt: round(salt), kj: kj === null ? null : Math.round(kj) };
+  }
+
+  // 'food', 'drink', or 'unsure' when the listing doesn't say. Powders, beans and leaves count as food: they are weighed dry.
+  function kindOf(p) {
+    const tags = Array.isArray(p.categories_tags) ? p.categories_tags.filter(t => typeof t === 'string') : [];
+    const unit = text(p.product_quantity_unit).toLowerCase() || ((/\d\s*(ml|cl|l|litres?|liters?|kg|g)\b/i.exec(text(p.quantity)) || [])[1] || '').toLowerCase();
+    const wet = /^(ml|cl|l|lit)/.test(unit) || p.nutrition_data_per === '100ml', dry = /^k?g$/.test(unit);
+    if (!tags.length) return wet ? 'unsure' : dry ? 'food' : 'unsure';
+    if (!tags.some(t => /^en:(beverages|milks|plant-based-milk-alternatives|milk-substitutes)$/.test(t))) return 'food';
+    if (tags.some(t => /powder|dehydrated|dried|instant|coffee-beans|ground-coffee|coffee-capsules|coffee-pods|tea-bags|tea-leaves|condensed-milk/.test(t))) return 'food';
+    return dry ? 'food' : 'drink';
+  }
+
+  // 'low' | 'medium' | 'high'; null when the number is missing, or when food and drink rules disagree and we don't know which applies.
+  function level(what, v, kind) {
+    if (v === null || v === undefined) return null;
+    const by = k => { const [lo, hi] = CUTS[k][what]; return v <= lo ? 'low' : v <= hi ? 'medium' : 'high'; };
+    if (kind !== 'unsure') return by(kind);
+    return by('food') === by('drink') ? by('food') : null;
+  }
+
+  /* Reply -> {state:'none'} | {state:'bad'} | {state:'found', name, brand, quantity, kind, sugar, fat, salt, kj, levels, score, nova, additives, bare}
+     additives: null when no ingredients are listed, else a list of numbers as printed on Australian packets. */
+  function parse(reply, code) {
+    if (!reply || typeof reply !== 'object') return { state: 'bad' };
+    const p = reply.product;
+    if (reply.status === 0 || (reply.status === 1 && !p)) return { state: 'none' };
+    if (!p || typeof p !== 'object') return { state: 'bad' };
+    const bare = c => String(c).replace(/^0+/, '');
+    if (p.code !== undefined && bare(p.code) !== bare(code)) return { state: 'bad' };
+    const n = numbers(p.nutriments), kind = kindOf(p), g = text(p.nutriscore_grade).toLowerCase(), nova = num(p.nova_group);
+    const tags = Array.isArray(p.additives_tags) ? p.additives_tags.map(t => (/^en:e(\d{3,4}[a-z]*)$/i.exec(t) || [])[1]).filter(Boolean) : [];
+    return {
+      state: 'found', name: text(p.product_name_en) || text(p.product_name), brand: text(p.brands).split(',')[0].trim(), quantity: text(p.quantity), kind, ...n,
+      levels: { sugar: level('sugar', n.sugar, kind), fat: level('fat', n.fat, kind), salt: level('salt', n.salt, kind) },
+      score: /^[a-e]$/.test(g) ? g.toUpperCase() : null, nova: [1, 2, 3, 4].includes(nova) ? nova : null,
+      additives: tags.length ? [...new Set(tags)] : text(p.ingredients_text) ? [] : null,
+      bare: [n.sugar, n.fat, n.salt, n.kj].every(v => v === null)
+    };
+  }
+  const api = { CUTS, SOURCE, url, shopOwn, numbers, kindOf, level, parse };
+  if (typeof module !== 'undefined') module.exports = api; else root.Facts = api;
+})(this);
+
+</script>
+<script>
 {
 const $ = id => document.getElementById(id), B = window.Barcode;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -417,7 +523,7 @@ async function startCam() {
   try {
     if (!navigator.mediaDevices) throw new DOMException('', 'NotFoundError');
     const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-    if (view !== 'scan' || document.hidden) { s.getTracks().forEach(t => t.stop()); return; }
+    if (!camView() || document.hidden) { s.getTracks().forEach(t => t.stop()); return; }
     stream = s; wanted = true; video.srcObject = s; await video.play();
     try { sessionStorage.removeItem('asked'); } catch {}
     const tr = s.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
@@ -442,8 +548,8 @@ async function loop() {
       const r = $('win').getBoundingClientRect(), z = Math.max(r.width / video.videoWidth, r.height / video.videoHeight), w = r.width / z, h = r.height / z, k = Math.min(1, 1000 / w);
       cv.width = w * k; cv.height = h * k;
       cx.drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - h) / 2, w, h, 0, 0, cv.width, cv.height);
-      const c = await read(cv), now = Date.now();
-      if (stream && !$('dlg').open) {
+      const from = view, c = await read(cv), now = Date.now();
+      if (stream && view === from && !$('dlg').open) {
         if (c) {
           if (c === lastCode && now - lastSeen < 1500) { lastSeen = now; tip('Got it! Scan the next one'); }
           else if (c === cand) { cand = ''; lastCode = c; lastSeen = now + 900; quietTill = now + 900; startedAt = now; scanned(c); }
@@ -456,7 +562,7 @@ async function loop() {
 }
 $('start').onclick = startCam;
 $('lamp').onclick = () => { const on = $('lamp').classList.toggle('on'); stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }).catch(() => $('lamp').hidden = true); };
-document.addEventListener('visibilitychange', () => { if (document.hidden) { if (stream) stopCam(); } else if (wanted && view === 'scan') startCam(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (stream) stopCam(); } else if (wanted && camView()) startCam(); });
 
 /* ---- photo of a barcode ---- */
 async function shrink(file, max) {
@@ -466,19 +572,21 @@ async function shrink(file, max) {
 $('photo').onclick = () => $('file').click();
 $('file').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  tip('Looking for stripes');
+  tip('Looking for stripes'); const asked = view === 'facts';
   let c = null, opened = true;
   for (const m of [1100, 2000, 600]) { try { c = await read(await shrink(f, m)); } catch { opened = false; break; } if (c) break; }
-  tip('');
+  tip(''); if (asked !== (view === 'facts')) return; // changed screens meanwhile: don't put it in the wrong place
   if (c) scanned(c); else { buzz(); sheet(head(opened ? 'No barcode found' : 'That picture won’t open') + `<p>Try again with the stripes filling most of the photo, in good light.</p><button class="go wide" id="again">Take another photo</button><button class="wide quiet" id="totype">Type the number</button>`);
     $('again').onclick = () => { shut(); $('file').click(); }; $('totype').onclick = typeSheet; }
 };
 
 /* ---- a code arrives ---- */
 async function scanned(c) {
-  S.last = c; beep(); if (navigator.vibrate) try { navigator.vibrate(60); } catch {}
+  beep(); if (navigator.vibrate) try { navigator.vibrate(60); } catch {}
+  if (view === 'facts') return facts(c);
+  S.last = c;
   if (!item(c)) {
-    if (!window.Products) { tip('Looking it up'); await Promise.race([loaded, new Promise(r => setTimeout(r, 5000))]); tip(''); }
+    if (!window.Products) { tip('Looking it up'); await Promise.race([loaded, new Promise(r => setTimeout(r, 5000))]); tip(''); if (view === 'facts') return; }
     const p = known(c); if (p && !S.items[c]) S.items[c] = p; // the shop's own list knows it; tap it in the basket to change it
   }
   if (item(c)) add(c); else editor(c, true);
@@ -498,7 +606,7 @@ function add(c) {
 function sheet(html) { $('sheet').innerHTML = html; if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; }
 const shut = () => $('dlg').close();
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg') || e.target.closest('[data-close]')) shut(); });
-$('dlg').addEventListener('close', () => { lastSeen = Date.now(); quietTill = Date.now() + 500; startedAt = Date.now(); });
+$('dlg').addEventListener('close', () => { if (!$('dlg').open) dropLookup(); lastSeen = Date.now(); quietTill = Date.now() + 500; startedAt = Date.now(); });
 
 let draft;
 function editor(c, fresh) {
@@ -536,7 +644,7 @@ function editor(c, fresh) {
 }
 
 function typeSheet() {
-  sheet(head('Type the number') + `<p>It is printed under the stripes.</p><input type="text" id="num" inputmode="numeric" autocomplete="off" maxlength="20" aria-label="Barcode number" placeholder="13, 12 or 8 numbers"><p id="msg" class="bad" role="status" hidden></p><button class="go wide" id="ok">Beep it</button>`);
+  sheet(head('Type the number') + `<p>It is printed under the stripes.</p><input type="text" id="num" inputmode="numeric" autocomplete="off" maxlength="20" aria-label="Barcode number" placeholder="13, 12 or 8 numbers"><p id="msg" class="bad" role="status" hidden></p><button class="go wide" id="ok">${view === 'facts' ? 'Look it up' : 'Beep it'}</button>`);
   $('sheet').onclick = null; $('num').focus();
   $('ok').onclick = () => {
     const n = $('num').value.replace(/\D/g, ''), c = B.normal(n);
@@ -547,6 +655,71 @@ function typeSheet() {
   $('num').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('ok').click(); } };
 }
 $('type').onclick = typeSheet;
+
+/* ---- Food facts: looks one barcode up at Open Food Facts. Saves nothing and never touches the basket. ---- */
+const F = window.Facts, HOME = 'https://piysharma.github.io/barcode-shop-hush-hush-rubbish/', seen = new Map();
+let ask = 0, going = null, walled = false;
+// Claude's own page blocks calls to other sites; the browser reports that with this event.
+document.addEventListener('securitypolicyviolation', e => { if (/^connect-src|^default-src/.test(e.effectiveDirective) && /openfoodfacts/.test(e.blockedURI)) walled = true; });
+const inClaude = () => false;
+function dropLookup() { ask++; if (going) going.abort(); going = null; }
+async function lookup(c, stop) { // -> a parse() result or {state: 'offline' | 'slow' | 'limit' | 'busy' | 'blocked' | 'failed'}
+  if (seen.has(c)) return seen.get(c);
+  if (navigator.onLine === false) return { state: 'offline' };
+  let late = false; const t = setTimeout(() => { late = true; stop.abort(); }, 12000);
+  try {
+    const r = await fetch(F.url(c), { signal: stop.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (r.status === 429) return { state: 'limit' };
+    if (!r.ok && r.status !== 404) return { state: 'busy' };
+    const d = F.parse(await r.json(), c);
+    if (d.state === 'bad' || (r.status === 404 && d.state !== 'none')) return { state: 'busy' };
+    seen.set(c, d); return d;
+  } catch (e) {
+    if (late) return { state: 'slow' };
+    if (e instanceof SyntaxError) return { state: 'busy' };
+    await new Promise(r => setTimeout(r, 50)); // let the blocked event arrive
+    return { state: inClaude() ? 'blocked' : navigator.onLine === false ? 'offline' : 'failed' };
+  } finally { clearTimeout(t); }
+}
+const NOPE = {
+  offline: ['No internet', 'Food facts needs the internet. Playing shops still works without it.'],
+  slow: ['That took too long', 'Open Food Facts didn’t answer in 12 seconds.'],
+  limit: ['Too many look-ups', 'Open Food Facts asks for a short break. Wait a minute, then try again.'],
+  busy: ['Open Food Facts is having trouble', 'It answered, but not properly. Try again soon.'],
+  failed: ['Couldn’t reach Open Food Facts', 'Check the internet, then try again.']
+};
+async function facts(c) {
+  dropLookup(); const mine = ask, stop = going = new AbortController(), num = `<p>Barcode ${B.printed(c)}</p>`, more = '<button class="go wide" data-close>Scan another</button>';
+  const put = h => { sheet(h); $('sheet').onclick = null; };
+  if (CARDS.some(x => x.code === c)) return put(head('That is a practice card') + `<p>It isn’t real food, so it has no food facts. Scan a packet from the kitchen.</p>${more}`);
+  put(head('Looking it up') + `${num}<div class="wait" role="status" aria-label="Looking it up"><i></i></div>`);
+  const d = await lookup(c, stop);
+  if (mine !== ask) return; // closed, or another item was scanned since
+  going = null;
+  if (d.state === 'found') return put(factsHtml(c, d) + more);
+  if (d.state === 'none') return put(head('Not on the list') + `${num}<p>Nobody has added this one to Open Food Facts yet. That says nothing about whether it is good or bad for you. The packet has the numbers.</p>${more}`);
+  if (d.state === 'blocked') return put(head('Food facts can’t work here') + `<p>This copy of the page isn’t allowed to look things up. Open the other copy in Chrome:</p><p><a class="sel" href="${HOME}" target="_blank" rel="noopener">${HOME}</a></p><p>Playing shops works in both.</p><button class="go wide" data-close>Close</button>`);
+  put(head(NOPE[d.state][0]) + `${num}<p>${NOPE[d.state][1]}</p><button class="go wide" id="retry">Try again</button><button class="quiet" data-close>Close</button>`);
+  $('retry').onclick = () => facts(c);
+}
+const WORD = { low: 'Low', medium: 'Medium', high: 'High' }, UNK = '<span class="unk">Not known</span>';
+const NOVA = ['', 'Not processed, or only a little', 'A cooking ingredient, like oil or sugar', 'Processed', 'Ultra-processed'];
+function factsHtml(c, d) {
+  const local = known(c), name = d.name || (local && local.name) || 'No name listed', per = d.kind === 'drink' ? '100 ml' : d.kind === 'food' ? '100 g' : '100 g or ml';
+  const light = (n, k) => `<div class="fact" data-f="${k}"><b>${n}</b>${d[k] === null ? UNK : `<span class="v">${d[k]} g</span>${d.levels[k] ? `<span class="lv ${d.levels[k]}">${WORD[d.levels[k]]}</span>` : '<span class="unk">No grade</span>'}`}</div>`;
+  const row = (n, k, v, small) => `<div class="fact" data-f="${k}"><b>${n}<small>${small}</small></b>${v === null ? UNK : `<span class="v">${v}</span>`}</div>`;
+  const gone = ['sugar', 'fat', 'salt'].filter(k => d[k] === null).length, C = F.CUTS[d.kind === 'drink' ? 'drink' : 'food'], cut = k => `low up to ${C[k][0]} g, high above ${C[k][1]} g`;
+  const add = d.additives && (d.additives.length ? d.additives.length : 'None');
+  return head(esc(name)) + (d.brand || d.quantity ? `<p>${esc([d.brand, d.quantity].filter(Boolean).join(', '))}</p>` : '')
+    + (F.shopOwn(c) ? '<p><b>Check the name.</b> This is a number shops make up for themselves, so it may be a different item.</p>' : '')
+    + (d.bare ? '<p><b>No nutrition numbers yet.</b> It is on the list, but nobody has added them, or they looked wrong. Check the packet.</p>'
+      : `<h2>In every ${per}</h2><div>${light('Sugar', 'sugar')}${light('Saturated fat', 'fat')}${light('Salt', 'salt')}${row('Energy', 'kj', d.kj === null ? null : `${d.kj.toLocaleString('en-AU')} kJ`, 'Not graded')}</div>`
+      + (gone ? '<p>“Not known” means missing or looked wrong. It doesn’t mean none.</p>' : '')
+      + (d.kind === 'unsure' && ['sugar', 'fat', 'salt'].some(k => d[k] !== null && !d.levels[k]) ? '<p>“No grade” is because the list doesn’t say if this is a food or a drink, and the limits differ.</p>' : ''))
+    + `<h2>More about it</h2><div>${row('Nutri-Score', 'score', d.score, 'A is best, E is worst')}${row('Processing', 'nova', d.nova && `${d.nova} of 4`, d.nova ? NOVA[d.nova] : 'NOVA group, 1 to 4')}${row('Additives', 'additives', add, d.additives && d.additives.length ? 'Numbers ' + esc(d.additives.join(', ')) : d.additives ? 'None found in the listed ingredients' : 'No ingredients listed')}</div>
+    <p><b>This can be wrong.</b> Volunteers type it in. For allergies, always check the packet.</p>
+    <details><summary>Where this comes from</summary><p>${d.kind === 'unsure' ? 'Low, Medium and High are given only where the food and drink limits agree.' : `Judged as a ${d.kind}, per ${per}. Sugar: ${cut('sugar')}. Saturated fat: ${cut('fat')}. Salt: ${cut('salt')}.`}</p><p>The limits are the UK government’s <a href="${F.SOURCE}" target="_blank" rel="noopener">front-of-pack label guide</a> (2016). They look at 100 g or 100 ml, not how much you eat. This isn’t Yuka’s score or Australia’s Health Star Rating.</p><p>Facts © <a href="https://world.openfoodfacts.org/product/${c}" target="_blank" rel="noopener">Open Food Facts</a> contributors, Open Database Licence.</p></details>`;
+}
 
 /* ---- practice cards ---- */
 const dl = { save: async ({ filename, data }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000); } };
@@ -631,7 +804,7 @@ function drawHow() {
   </div>
   <button class="go wide" id="trick">${trick ? 'Put the right number back' : 'Trick the scanner'}</button>
   <button class="wide" id="tell">Read it to me</button>
-  <details><summary>For grown-ups</summary><p>Going from the right, the numbers before the checker are multiplied by 3, 1, 3, 1 and so on, then added. The checker brings the total up to a multiple of ten, so any single wrong number is caught.</p><p>${/^93/.test(real) ? 'This number starts with 93, so it was registered in Australia. That doesn’t tell you where the item was made.' : 'Numbers starting with 93 are registered in Australia. That doesn’t tell you where an item was made.'}</p><p>The price is not in the stripes. Prices here are pretend, and the names and pictures you choose stay on this phone.</p><p>Product names come from <b>Open Food Facts</b> (openfoodfacts.org), written by volunteers and shared under the Open Database Licence, so some are missing or wrong. Tap an item in the basket to fix it.</p></details>`;
+  <details><summary>For grown-ups</summary><p>Going from the right, the numbers before the checker are multiplied by 3, 1, 3, 1 and so on, then added. The checker brings the total up to a multiple of ten, so any single wrong number is caught.</p><p>${/^93/.test(real) ? 'This number starts with 93, so it was registered in Australia. That doesn’t tell you where the item was made.' : 'Numbers starting with 93 are registered in Australia. That doesn’t tell you where an item was made.'}</p><p>The price is not in the stripes. Prices here are pretend, and the names and pictures you choose stay on this phone.</p><p>Product names come from <b>Open Food Facts</b> (openfoodfacts.org), written by volunteers and shared under the Open Database Licence, so some are missing or wrong. Tap an item in the basket to fix it.</p><p>Food facts sends the barcode number to Open Food Facts to look it up. Playing shops doesn’t.</p></details>`;
   $('trick').onclick = () => { trick = !trick; trick ? buzz() : beep(); drawHow(); say(trick ? 'Oh no! One number is wrong. No beep.' : 'That is better. Beep!'); };
   $('tell').onclick = () => say('Every item has its own number. The stripes say the number, so the scanner can read it. The last number is the checker. It makes sure the scanner did not make a mistake.');
 }
@@ -639,12 +812,18 @@ $('how').addEventListener('click', e => { const b = e.target.closest('[data-i]')
 
 /* ---- screens ---- */
 let view = 'scan';
+const camView = () => view === 'scan' || view === 'facts'; // both use the same scanner
 function go(v, tap) {
   if (v !== view && v === 'how') { sel = -1; trick = false; }
-  view = v; for (const k of ['scan', 'basket', 'how']) $(k).hidden = k !== v;
+  if (v !== view && (v === 'facts' || view === 'facts')) {
+    cand = ''; tip(''); clearTimeout(hitT); $('hit').hidden = true;
+    if (v === 'facts') lastCode = ''; else lastSeen = Date.now(); // leaving Food facts: what is still in view must not drop into the basket
+  }
+  view = v; for (const k of ['scan', 'basket', 'how']) $(k).hidden = k !== (v === 'facts' ? 'scan' : v);
+  document.body.classList.toggle('facts', v === 'facts'); $('title').textContent = v === 'facts' ? 'Food facts' : 'Barcode shop';
   document.querySelectorAll('nav button').forEach(b => b.dataset.v === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (v === 'how') drawHow();
-  if (v !== 'scan') stopCam(); else if (tap && wanted) startCam();
+  if (!camView()) stopCam(); else if (tap && wanted) startCam();
 }
 document.querySelector('nav').onclick = e => { const b = e.target.closest('button'); if (b) go(b.dataset.v, true); };
 drawMute(); draw(); go('scan');
